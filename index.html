@@ -249,7 +249,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;',
 function msg(t,c){const m=$('msg');m.textContent=t;m.className='msg '+(c||'');updIdle()}
 function updIdle(){const sc=$('scanCard');if(!sc)return;const tb=$('typeBox');sc.classList.toggle('idle',!$('msg').textContent&&!(tb&&tb.style.display==='block')&&!scanning&&!method&&$('remBox').style.display!=='block')}
 function now(){const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds())}
-let openT=null, sessionN=0, step='info', method=null, remTarget=null, srchQ='', srchRes=null, srchT=null;
+let sheetCounts=ls('wh_counts_v1'), openT=null, sessionN=0, step='info', method=null, remTarget=null, srchQ='', srchRes=null, srchT=null;
 const LKEY='wh_login_v1', TKEY='wh_task_v1', TQKEY='wh_taskq_v1';
 let me=ls(LKEY), task=ls(TKEY), taskQ=ls(TQKEY)||[], taskBusy=false;
 function userLabel(){return me?me.name+' ('+me.id+')':''}
@@ -385,12 +385,15 @@ function updSync(){
 }
 async function loadRecent(){
   if(!SHEET)return;
-  try{const r=await fetch(SHEET+'?action=recent');const j=await r.json();if(j.ok){saved=j.list||[];render()}}catch(e){}
+  try{const r=await fetch(SHEET+'?action=recent');const j=await r.json();if(j.ok){saved=j.list||[];if(j.counts){sheetCounts=j.counts;ls('wh_counts_v1',sheetCounts)}render()}}catch(e){}
 }
 function render(){
   const all=pending.slice().reverse().map(r=>[r,true]).concat(saved.map(r=>[r,false]));
-  ['IN','OUT','COUNT'].forEach(t=>{const e=$('cnt'+t);if(e)e.textContent=all.filter(x=>x[0].type===t).length});
+  ['IN','OUT','COUNT'].forEach(t=>{const e=$('cnt'+t);if(!e)return;const c=sheetCounts&&sheetCounts[t];
+    e.textContent=c?(c.n+pending.filter(x=>x.type===t).length):all.filter(x=>x[0].type===t).length;
+    e.parentNode.title=c?(c.n+' scans · '+c.q+' pcs in Google Sheet'):''});
   let mine=all.filter(x=>x[0].type===type);
+  if(!srchQ&&$('listTitle')){const c=sheetCounts&&sheetCounts[type],sh=mine.length;$('listTitle').textContent='Latest '+type+' scans'+(c&&c.n>sh?' ('+sh+' of '+(c.n+pending.filter(x=>x.type===type).length)+')':'')}
   if(task&&task.type===type){mine=task.items.slice().reverse().map(r=>[r,pending.some(p=>p.id===r.id)]);const tt=taskTotals();if(!srchQ)$('listTitle').textContent='This task: '+tt.n+' scans · '+tt.q+' pcs'}
   if(srchQ){const q=srchQ.toLowerCase();mine=pending.slice().reverse().filter(r=>r.type===type&&[r.code,r.ref,r.location,r.user,r.note].join(' ').toLowerCase().includes(q)).map(r=>[r,true]).concat((srchRes||[]).filter(r=>!pending.some(p=>p.id===r.id)).map(r=>[r,false]))}
   $('tbody').innerHTML=mine.map(x=>row(x[0],x[1])).join('')||'<tr><td colspan="4" class="muted">'+(srchQ?'No match for "'+esc(srchQ)+'"':(task?'No scans in this task yet':'No '+type+' scans yet'))+'</td></tr>';
@@ -578,7 +581,7 @@ $('saveUrl').onclick=async()=>{
   if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(u)){sm.textContent='Link must start with https://script.google.com/ and end with /exec';sm.className='msg bad';return}
   sm.textContent='Checking…';sm.className='msg';
   try{const r=await fetch(u+'?action=recent');const j=await r.json();if(!j.ok)throw 0;
-    SHEET=u;ls(UKEY,u);saved=j.list||[];render();sm.textContent='✔ Connected';sm.className='msg ok';
+    SHEET=u;ls(UKEY,u);saved=j.list||[];if(j.counts){sheetCounts=j.counts;ls('wh_counts_v1',sheetCounts)}render();sm.textContent='✔ Connected';sm.className='msg ok';
     updSync();flush();setTimeout(()=>showSettings(false),900);
   }catch(e){sm.textContent='Could not connect. Check: Apps Script updated with new Code.gs, deployed as New version, access = Anyone.';sm.className='msg bad'}
 };
@@ -600,7 +603,7 @@ $('lgBtn').onclick=async()=>{
   try{
     const r=await fetch(SHEET,{method:'POST',body:JSON.stringify({action:'login',id:id,pin:pin})});const j=await r.json();
     if(!j.ok){m.textContent=j.error||'Wrong User ID or PIN';m.className='msg bad';$('lgPin').value='';return}
-    me=j.user;ls(LKEY,me);$('lgPin').value='';m.textContent='';$('user').value=userLabel();showHome();
+    me=j.user;ls(LKEY,me);$('lgPin').value='';m.textContent='';$('user').value=userLabel();showHome();loadRecent();
   }catch(e){m.textContent='Could not check login (no internet?)';m.className='msg bad'}
 };
 $('lgPin').addEventListener('keydown',e=>{if(e.key==='Enter')$('lgBtn').click()});
