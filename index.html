@@ -80,6 +80,10 @@
   .rem{background:none;padding:4px 6px;font-size:17px}
   body.loggedOut #modeBtns{display:none}
   #userBar{background:#e8eef7}
+  select{width:100%;padding:11px;border:1px solid var(--line);border-radius:8px;font-size:16px;background:#fff}
+  #ufList tr{cursor:pointer}
+  #ufList tr.sel td{background:#e8eef7}
+  .tag.Admin{background:#e8eef7;color:var(--pri)}.tag.User{background:#eef1f4;color:var(--muted)}
   #dup{position:fixed;left:12px;right:12px;top:118px;z-index:30;background:#c0392b;color:#fff;border-radius:12px;padding:14px 16px;font-size:16px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.25);display:none}
   #dup small{display:block;font-weight:400;font-size:14px;margin-top:4px;opacity:.9}
   #camWrap.bad{outline:6px solid #c0392b}
@@ -111,6 +115,32 @@
     <p class="muted" id="lgConn" style="display:none;margin-top:10px">First connect this phone to the Google Sheet: tap ⚙ at the top right.</p>
   </div>
   </section>
+  <section id="usersView" style="display:none">
+  <button class="btn-ghost" id="usersBack" style="margin-bottom:12px">← Back to scanner</button>
+  <div class="card" id="userForm">
+    <b style="font-size:19px" id="ufTitle">➕ Add user</b>
+    <label>User ID *</label><input id="ufId" placeholder="e.g. U002" autocomplete="off" autocapitalize="characters">
+    <label>Name *</label><input id="ufName" placeholder="Worker name" autocomplete="off">
+    <label id="ufPinLbl">PIN * (4–8 digits)</label><input id="ufPin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="PIN">
+    <div class="row">
+      <div><label>Role</label><select id="ufRole"><option>User</option><option>Admin</option></select></div>
+      <div><label>Active</label><select id="ufActive"><option>Yes</option><option>No</option></select></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn-pri" id="ufSave" style="flex:2;padding:14px">💾 Save user</button>
+      <button class="btn-ghost" id="ufClear">Clear</button>
+    </div>
+    <div class="msg" id="ufMsg"></div>
+  </div>
+  <div class="card">
+    <div class="row" style="align-items:center"><b>👥 Users</b><button class="btn-ghost" id="ufReload" style="flex:0 0 auto;padding:8px 12px">↻</button></div>
+    <p class="muted" style="margin:6px 0 0">Tap a user to change name, PIN, role or block them.</p>
+    <table style="margin-top:8px">
+      <thead><tr><th>ID</th><th>Name</th><th>Role</th><th>Active</th></tr></thead>
+      <tbody id="ufList"></tbody>
+    </table>
+  </div>
+  </section>
   <section id="doneView" style="display:none">
   <div class="card" style="padding:20px;text-align:center">
     <div style="font-size:52px">✅</div>
@@ -123,7 +153,10 @@
   <section id="mainView">
   <div class="card" id="userBar" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px">
     <div id="userText" style="font-size:14px"></div>
-    <button class="btn-ghost" id="logoutBtn" style="flex:0 0 auto;padding:6px 12px;font-size:14px">Log out</button>
+    <div style="display:flex;gap:6px;flex:0 0 auto">
+      <button class="btn-ghost" id="usersBtn" style="display:none;padding:6px 10px;font-size:14px">👥 Users</button>
+      <button class="btn-ghost" id="logoutBtn" style="padding:6px 12px;font-size:14px">Log out</button>
+    </div>
   </div>
   <div class="card" id="notConn" style="display:none;background:#fdecea;color:#c0392b;font-weight:600">Not connected to Google Sheet. Tap ⚙ (top right) to connect. Scans are kept on this phone until then.</div>
   <p class="muted" id="accHint" style="text-align:center">Tap IN, OUT or COUNT at the top to start scanning.</p>
@@ -532,7 +565,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&scanning)s
 function showSettings(on){
   if(on&&scanning)stopCam();
   $('settingsView').style.display=on?'block':'none';
-  if(on){['mainView','loginView','doneView'].forEach(v=>$(v).style.display='none')}else showHome();
+  if(on){['mainView','loginView','doneView','usersView'].forEach(v=>$(v).style.display='none')}else showHome();
   if(on){$('sheetUrl').value=SHEET;$('setupMsg').textContent=''}
   window.scrollTo(0,0);
 }
@@ -549,10 +582,11 @@ $('saveUrl').onclick=async()=>{
 };
 /* ---------- login ---------- */
 function showHome(){
-  const logged=!!me;
+  const logged=!!me;$('usersView').style.display='none';
   document.body.classList.toggle('loggedOut',!logged);
   $('loginView').style.display=logged?'none':'block';
   $('mainView').style.display=logged&&$('doneView').style.display!=='block'?'block':'none';
+  $('usersBtn').style.display=(logged&&me.role==='Admin'&&me.token)?'block':'none';
   if(logged){$('userText').innerHTML='👤 <b>'+esc(me.name)+'</b> <span class="muted">('+esc(me.id)+')</span>'+(task?'<br><span class="muted">Open task: '+esc(task.type)+' · '+esc(task.ref||'')+'</span>':'')}
   $('lgConn').style.display=SHEET?'none':'block';
 }
@@ -575,6 +609,61 @@ $('logoutBtn').onclick=()=>{
   b.dataset.armed='';b.textContent='Log out';
   if(scanning)stopCam();openPanel(null);me=null;ls(LKEY,null);showHome();
 };
+
+/* ---------- admin: users ---------- */
+let uList=[], uEdit=null;
+async function adminApi(p){
+  p.token=me&&me.token;
+  const r=await fetch(SHEET,{method:'POST',body:JSON.stringify(p)});const j=await r.json();
+  if(!j.ok&&/Admin login/.test(j.error||''))throw new Error('Admin login expired — log out and log in again');
+  return j;
+}
+function showUsers(){
+  if(scanning)stopCam();
+  ['mainView','loginView','doneView','settingsView'].forEach(v=>$(v).style.display='none');
+  $('usersView').style.display='block';clearUserForm();loadUsers();window.scrollTo(0,0);
+}
+function nextId(){let mx=0;uList.forEach(u=>{const m=/^U(\d+)$/i.exec(u.id);if(m)mx=Math.max(mx,+m[1])});return 'U'+String(mx+1).padStart(3,'0')}
+function clearUserForm(){
+  uEdit=null;$('ufTitle').textContent='➕ Add user';$('ufId').disabled=false;$('ufId').value=uList.length?nextId():'';
+  $('ufName').value='';$('ufPin').value='';$('ufPinLbl').textContent='PIN * (4–8 digits)';$('ufRole').value='User';$('ufActive').value='Yes';
+  $('ufMsg').textContent='';document.querySelectorAll('#ufList tr').forEach(t=>t.classList.remove('sel'));
+}
+async function loadUsers(){
+  $('ufList').innerHTML='<tr><td colspan="4" class="muted">Loading…</td></tr>';
+  try{const j=await adminApi({action:'users'});if(!j.ok)throw new Error(j.error);uList=j.list||[];
+    $('ufList').innerHTML=uList.map(u=>'<tr data-id="'+esc(u.id)+'"><td class="code">'+esc(u.id)+'</td><td>'+esc(u.name)+'</td><td><span class="tag '+esc(u.role)+'">'+esc(u.role)+'</span></td><td style="color:'+(u.active==='No'?'#c0392b':'#1d8a4e')+';font-weight:600">'+esc(u.active)+'</td></tr>').join('')||'<tr><td colspan="4" class="muted">No users</td></tr>';
+    if(!uEdit&&!$('ufId').value)$('ufId').value=nextId();
+  }catch(e){$('ufList').innerHTML='<tr><td colspan="4" class="muted">'+esc(e.message||'Could not load users')+'</td></tr>'}
+}
+$('ufList').addEventListener('click',e=>{
+  const tr=e.target.closest('tr[data-id]');if(!tr)return;
+  const u=uList.find(x=>x.id===tr.dataset.id);if(!u)return;
+  uEdit=u.id;$('ufTitle').textContent='✏ Edit user '+u.id;$('ufId').value=u.id;$('ufId').disabled=true;
+  $('ufName').value=u.name;$('ufPin').value='';$('ufPinLbl').textContent='New PIN (leave empty to keep the current PIN)';
+  $('ufRole').value=u.role;$('ufActive').value=u.active;$('ufMsg').textContent='';
+  document.querySelectorAll('#ufList tr').forEach(t=>t.classList.toggle('sel',t===tr));
+  window.scrollTo({top:0,behavior:'smooth'});
+});
+$('ufSave').onclick=async()=>{
+  const m=$('ufMsg'),u={id:$('ufId').value.trim(),name:$('ufName').value.trim(),pin:$('ufPin').value.trim(),role:$('ufRole').value,active:$('ufActive').value};
+  if(!u.id||!u.name){m.textContent='Enter User ID and Name';m.className='msg bad';return}
+  if(!uEdit&&uList.some(x=>x.id.toLowerCase()===u.id.toLowerCase())){m.textContent='User ID '+u.id+' already exists — tap it in the list to edit';m.className='msg bad';return}
+  if(!uEdit&&!u.pin){m.textContent='Enter a PIN for the new user';m.className='msg bad';return}
+  if(u.pin&&!/^\d{4,8}$/.test(u.pin)){m.textContent='PIN must be 4 to 8 digits';m.className='msg bad';return}
+  if(!/^[A-Za-z0-9_-]{1,20}$/.test(u.id)){m.textContent='User ID: letters and numbers only';m.className='msg bad';return}
+  m.textContent='Saving…';m.className='msg';
+  try{const j=await adminApi({action:'saveUser',user:u});
+    if(!j.ok){m.textContent=j.error||'Could not save';m.className='msg bad';return}
+    const was=uEdit;await loadUsers();clearUserForm();
+    $('ufMsg').textContent=(was?'✔ Saved '+u.id:'✔ Added '+u.id+' — '+u.name);$('ufMsg').className='msg ok';
+    if(me&&u.id.toLowerCase()===me.id.toLowerCase()){me.name=u.name;ls(LKEY,me)}
+  }catch(e){m.textContent=e.message||'Could not save (no internet?)';m.className='msg bad'}
+};
+$('ufClear').onclick=clearUserForm;
+$('ufReload').onclick=loadUsers;
+$('usersBtn').onclick=showUsers;
+$('usersBack').onclick=()=>{$('usersView').style.display='none';showHome()};
 
 /* ---------- tasks ---------- */
 function taskPayload(status){const tt=taskTotals();return{id:task.id,type:task.type,ref:task.ref,location:task.location,userId:task.userId,name:task.name,started:task.started,finished:task.finished||'',scans:tt.n,totalQty:tt.q,status:status}}
