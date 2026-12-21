@@ -348,12 +348,13 @@ function dupBanner(title,sub){errBeep();const b=$('dup');b.innerHTML=esc(title)+
 $('dup').onclick=()=>{$('dup').style.display='none';$('camWrap').classList.remove('bad')};
 
 /* ---------- add + sync to Google Sheet ---------- */
+function readyNext(){const c=$('code');c.value='';if(method==='type'&&!scanning)setTimeout(()=>c.focus(),0)}
 function addRecord(code,qty,format){
   code=String(code||'').trim();
   if(step!=='scan'||!task){return}
-  if(!code){msg('Enter or scan a code first','bad');return}
+  if(!code){msg('Enter or scan a code first','bad');readyNext();return}
   const d=findDup(code,type);
-  if(d){dupAlert(code,type,d.time,d.user);return}
+  if(d){dupAlert(code,type,d.time,d.user);readyNext();return}
   const r={id:Date.now()+'-'+Math.random().toString(36).slice(2,7),time:now(),type:type,code:code,qty:Number(qty)||1,
     ref:$('ref').value.trim(),location:$('loc').value.trim(),user:userLabel(),note:$('note').value.trim(),format:format||'manual'};
   pending.push(r);ls(PKEY,pending);
@@ -361,7 +362,7 @@ function addRecord(code,qty,format){
   setRemTarget(r);
   if(scanning){sessionN++;$('scanInfo').textContent='Scanned now: '+sessionN+' · Qty '+r.qty}
   beep();msg('✔ '+code+' added','ok');
-  $('code').value='';$('note').value='';
+  $('note').value='';readyNext();
   render();flush();
 }
 async function api(payload){
@@ -555,7 +556,8 @@ $('photoFile').onchange=async e=>{
 /* events */
 $('camBtn').onclick=startCam;
 $('addBtn').onclick=()=>addRecord($('code').value,$('qty').value);
-$('code').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addRecord($('code').value,$('qty').value)}});
+$('code').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();const v=$('code').value;$('code').value='';addRecord(v,$('qty').value)}});
+$('addBtn').onclick=()=>{const v=$('code').value;$('code').value='';addRecord(v,$('qty').value)};
 $('refreshBtn').onclick=()=>{flush();loadRecent()};
 ['ref','loc','user'].forEach(k=>$(k).addEventListener('input',saveSettings));
 window.addEventListener('online',()=>{flush();processNotes();processDels()});
